@@ -43,6 +43,12 @@
         line-height: 1.6;
       }
 
+      .boot-card ul {
+        margin: 12px 0 0;
+        padding-left: 20px;
+        line-height: 1.6;
+      }
+
       .boot-card code {
         padding: 2px 6px;
         border-radius: 999px;
@@ -56,6 +62,7 @@
         <div class="boot-card">
           <h1>Launching Agentic Finance Desk</h1>
           <p>The React app should replace this screen in a moment.</p>
+          <p id="boot-url"></p>
           <p>
             If this stays visible, make sure you started the frontend with
             <code>npm run dev</code> instead of opening
@@ -65,9 +72,42 @@
             If the UI loads but market data never appears, start the backend with
             <code>./venv/bin/uvicorn backend.app:app --reload</code>.
           </p>
+          <ul id="boot-hints"></ul>
         </div>
       </div>
     </div>
+    <script>
+      const urlNode = document.getElementById("boot-url");
+      const hintsNode = document.getElementById("boot-hints");
+      const { href, protocol, port } = window.location;
+
+      if (urlNode) {
+        urlNode.innerHTML = `Current URL: <code>${href}</code>`;
+      }
+
+      const hints = [];
+      if (protocol === "file:") {
+        hints.push(
+          "You are opening the HTML file directly from disk. React will not start that way. Use the URL printed by Vite, usually http://127.0.0.1:5173/."
+        );
+      }
+
+      if (protocol.startsWith("http") && port && port !== "5173") {
+        hints.push(
+          "This does not look like the Vite dev-server port. Open the exact URL shown in the npm terminal that runs `npm run dev`."
+        );
+      }
+
+      if (!hints.length) {
+        hints.push(
+          "If you are already on the Vite URL, open the browser console. A module-load error there will tell us why React never mounted."
+        );
+      }
+
+      if (hintsNode) {
+        hintsNode.innerHTML = hints.map((hint) => `<li>${hint}</li>`).join("");
+      }
+    </script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
   </html>
