@@ -24,6 +24,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langgraph.graph import END, START, StateGraph
+from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError, RateLimitError
 
 from backend.env import load_app_env
 
@@ -120,6 +121,9 @@ def build_llm(temperature: float = 0.1) -> ChatOpenAI | None:
         base_url=config.base_url,
         default_headers=config.default_headers,
         temperature=temperature,
+        max_completion_tokens=int(os.getenv("FINANCE_LLM_MAX_TOKENS", "2048")),
+        max_retries=1,
+        timeout=60,
     )
 
 
@@ -136,6 +140,19 @@ def get_runtime_status() -> dict[str, Any]:
         "model": config.model if config else None,
         "sec_user_agent": SESSION.headers.get("User-Agent"),
     }
+
+
+def should_fallback_from_llm(exc: Exception) -> bool:
+    return isinstance(
+        exc,
+        (
+            APIConnectionError,
+            APIError,
+            APIStatusError,
+            APITimeoutError,
+            RateLimitError,
+        ),
+    )
 
 
 def to_python(value: Any) -> Any:
@@ -845,14 +862,11 @@ def answer_research_question(
     k: int = 4,
 ) -> dict[str, Any]:
     docs = vectorstore.similarity_search(question, k=k)
-    context_blocks = []
     sources = []
     for index, doc in enumerate(docs, start=1):
-        context_blocks.append(f"[{index}] {doc.page_content[:1500]}")
         sources.append(doc.metadata)
 
-    context = "\n\n".join(context_blocks)
-    if llm_model is None:
+    def render_source_digest() -> str:
         fallback_blocks = []
         for index, doc in enumerate(docs, start=1):
             metadata = doc.metadata
@@ -867,24 +881,41 @@ def answer_research_question(
                 placeholder=" ...",
             )
             fallback_blocks.append(f"[{index}] {source_label}: {snippet}")
-        answer = " ".join(fallback_blocks)
+        return " ".join(fallback_blocks)
+
+    if llm_model is None:
+        answer = render_source_digest()
     else:
-        response = llm_model.invoke(
-            [
-                SystemMessage(
-                    content=(
-                        "You are a financial research analyst. Use only the supplied "
-                        "context. Summarize catalysts, downside risks, trend shifts, "
-                        "and what matters for positioning. Cite sources inline like "
-                        "[1], [2]."
-                    )
-                ),
-                HumanMessage(
-                    content=f"Question: {question}\n\nContext:\n{context}",
-                ),
-            ]
-        )
-        answer = response.content
+        context_blocks = [
+            f"[{index}] {doc.page_content[:1500]}"
+            for index, doc in enumerate(docs, start=1)
+        ]
+        context = "\n\n".join(context_blocks)
+        try:
+            response = llm_model.invoke(
+                [
+                    SystemMessage(
+                        content=(
+                            "You are a financial research analyst. Use only the supplied "
+                            "context. Summarize catalysts, downside risks, trend shifts, "
+                            "and what matters for positioning. Cite sources inline like "
+                            "[1], [2]."
+                        )
+                    ),
+                    HumanMessage(
+                        content=f"Question: {question}\n\nContext:\n{context}",
+                    ),
+                ]
+            )
+            answer = response.content
+        except Exception as exc:
+            if not should_fallback_from_llm(exc):
+                raise
+            answer = (
+                "LLM synthesis is temporarily unavailable, so this section is using "
+                "a deterministic source digest instead. "
+                f"{render_source_digest()}"
+            )
 
     return {
         "question": question,
@@ -1231,21 +1262,33 @@ def build_finance_agent(llm_model: ChatOpenAI | None = None):
             return {"final_report": render_fallback_report(state)}
 
         payload = json.dumps(to_python(build_committee_payload(state)), indent=2)
-        response = llm_model.invoke(
-            [
-                SystemMessage(
-                    content=(
-                        "You are the investment committee for a systematic multi-asset "
-                        "fund. Use only the supplied data. Write like a quant analyst, "
-                        "not a generic chatbot. Provide: executive view, asset-by-asset "
-                        "trading signals, portfolio changes, 30/90-day action plan, and "
-                        "explicit risk and invalidation notes. Cite sources inline."
-                    )
-                ),
-                HumanMessage(content=f"Structured research payload:\n{payload}"),
-            ]
-        )
-        return {"final_report": response.content}
+        try:
+            response = llm_model.invoke(
+                [
+                    SystemMessage(
+                        content=(
+                            "You are the investment committee for a systematic multi-asset "
+                            "fund. Use only the supplied data. Write like a quant analyst, "
+                            "not a generic chatbot. Provide: executive view, asset-by-asset "
+                            "trading signals, portfolio changes, 30/90-day action plan, and "
+                            "explicit risk and invalidation notes. Cite sources inline."
+                        )
+                    ),
+                    HumanMessage(content=f"Structured research payload:\n{payload}"),
+                ]
+            )
+            return {"final_report": response.content}
+        except Exception as exc:
+            if not should_fallback_from_llm(exc):
+                raise
+            fallback = render_fallback_report(state)
+            return {
+                "final_report": (
+                    "LLM synthesis was unavailable for this run, so the report below "
+                    "uses the deterministic quant-plus-RAG fallback.\n\n"
+                    f"{fallback}"
+                )
+            }
 
     workflow = StateGraph(FinanceAgentState)
     workflow.add_node("market_data", market_data_node)
