@@ -262,6 +262,77 @@ def coingecko_get(path: str, params: dict[str, Any] | None = None) -> Any:
     return response.json()
 
 
+def yahoo_crypto_symbol(symbol: str) -> str:
+    return f"{symbol.upper()}-USD"
+
+
+def should_fallback_from_coingecko(exc: Exception) -> bool:
+    if not isinstance(exc, requests.RequestException):
+        return False
+    status_code = getattr(getattr(exc, "response", None), "status_code", None)
+    return status_code in {408, 409, 425, 429, 500, 502, 503, 504} or status_code is None
+
+
+def get_crypto_price_history_from_yahoo(
+    symbol: str,
+    period: str = "1y",
+) -> pd.Series:
+    history = yf.Ticker(yahoo_crypto_symbol(symbol)).history(
+        period=period,
+        auto_adjust=False,
+    )
+    if history.empty:
+        raise ValueError(f"No Yahoo Finance crypto history found for {symbol}.")
+
+    close = history["Close"].dropna()
+    if close.empty:
+        raise ValueError(f"No Yahoo Finance close prices found for {symbol}.")
+
+    close.index = pd.to_datetime(close.index, utc=True)
+    return close.rename(symbol.upper())
+
+
+def get_crypto_snapshot_from_yahoo(
+    symbol: str,
+    history_period: str = "1y",
+) -> dict[str, Any]:
+    symbol = symbol.upper()
+    ticker_obj = yf.Ticker(yahoo_crypto_symbol(symbol))
+    history = ticker_obj.history(period=history_period, auto_adjust=False)
+    if history.empty:
+        raise ValueError(f"No Yahoo Finance crypto snapshot found for {symbol}.")
+
+    close = history["Close"].dropna()
+    volume = history["Volume"].dropna() if "Volume" in history else pd.Series(dtype=float)
+    if close.empty:
+        raise ValueError(f"No Yahoo Finance crypto close prices found for {symbol}.")
+
+    try:
+        info = ticker_obj.info or {}
+    except Exception:
+        info = {}
+
+    try:
+        fast_info = dict(ticker_obj.fast_info) if ticker_obj.fast_info else {}
+    except Exception:
+        fast_info = {}
+
+    return {
+        "symbol": symbol,
+        "asset_class": "crypto",
+        "name": info.get("shortName") or info.get("longName") or yahoo_crypto_symbol(symbol),
+        "currency": info.get("currency") or fast_info.get("currency") or "USD",
+        "price": round(float(close.iloc[-1]), 2),
+        "market_cap": info.get("marketCap") or fast_info.get("market_cap"),
+        "volume_24h": safe_float(volume.iloc[-1]) if not volume.empty else None,
+        "change_24h_pct": rolling_return_pct(close, 1),
+        "change_7d_pct": rolling_return_pct(close, 7),
+        "change_30d_pct": rolling_return_pct(close, 30),
+        "all_time_high": safe_float(close.max()),
+        "all_time_low": safe_float(close.min()),
+    }
+
+
 def resolve_crypto_id(symbol: str) -> str:
     symbol = symbol.upper()
     if symbol in CRYPTO_SYMBOL_TO_ID:
@@ -287,23 +358,28 @@ def get_price_history(
         return history["Close"].dropna().rename(symbol.upper())
 
     if asset_class == "crypto":
-        coin_id = resolve_crypto_id(symbol)
-        day_map = {"1mo": 30, "3mo": 90, "6mo": 180, "1y": 365, "2y": 730}
-        market_chart = coingecko_get(
-            f"/coins/{coin_id}/market_chart",
-            params={
-                "vs_currency": "usd",
-                "days": day_map.get(period, 365),
-                "interval": "daily",
-            },
-        )
-        prices = market_chart.get("prices", [])
-        if not prices:
-            raise ValueError(f"No CoinGecko price history found for {symbol}.")
+        try:
+            coin_id = resolve_crypto_id(symbol)
+            day_map = {"1mo": 30, "3mo": 90, "6mo": 180, "1y": 365, "2y": 730}
+            market_chart = coingecko_get(
+                f"/coins/{coin_id}/market_chart",
+                params={
+                    "vs_currency": "usd",
+                    "days": day_map.get(period, 365),
+                    "interval": "daily",
+                },
+            )
+            prices = market_chart.get("prices", [])
+            if not prices:
+                raise ValueError(f"No CoinGecko price history found for {symbol}.")
 
-        frame = pd.DataFrame(prices, columns=["timestamp", "price"])
-        frame["timestamp"] = pd.to_datetime(frame["timestamp"], unit="ms", utc=True)
-        return frame.set_index("timestamp")["price"].rename(symbol.upper())
+            frame = pd.DataFrame(prices, columns=["timestamp", "price"])
+            frame["timestamp"] = pd.to_datetime(frame["timestamp"], unit="ms", utc=True)
+            return frame.set_index("timestamp")["price"].rename(symbol.upper())
+        except Exception as exc:
+            if not should_fallback_from_coingecko(exc):
+                raise
+            return get_crypto_price_history_from_yahoo(symbol, period=period)
 
     raise ValueError(f"Unsupported asset class: {asset_class}")
 
@@ -384,37 +460,42 @@ def get_equity_snapshot(ticker: str, history_period: str = "1y") -> dict[str, An
 
 def get_crypto_snapshot(symbol: str, vs_currency: str = "usd") -> dict[str, Any]:
     symbol = symbol.upper()
-    coin_id = resolve_crypto_id(symbol)
-    payload = coingecko_get(
-        "/coins/markets",
-        params={
-            "vs_currency": vs_currency,
-            "ids": coin_id,
-            "price_change_percentage": "24h,7d,30d",
-        },
-    )
-    if not payload:
-        raise ValueError(f"No CoinGecko market snapshot found for {symbol}.")
+    try:
+        coin_id = resolve_crypto_id(symbol)
+        payload = coingecko_get(
+            "/coins/markets",
+            params={
+                "vs_currency": vs_currency,
+                "ids": coin_id,
+                "price_change_percentage": "24h,7d,30d",
+            },
+        )
+        if not payload:
+            raise ValueError(f"No CoinGecko market snapshot found for {symbol}.")
 
-    coin = payload[0]
-    return {
-        "symbol": symbol,
-        "asset_class": "crypto",
-        "name": coin.get("name") or symbol,
-        "currency": vs_currency.upper(),
-        "price": safe_float(coin.get("current_price")),
-        "market_cap": coin.get("market_cap"),
-        "volume_24h": coin.get("total_volume"),
-        "change_24h_pct": safe_float(coin.get("price_change_percentage_24h")),
-        "change_7d_pct": safe_float(
-            coin.get("price_change_percentage_7d_in_currency")
-        ),
-        "change_30d_pct": safe_float(
-            coin.get("price_change_percentage_30d_in_currency")
-        ),
-        "all_time_high": safe_float(coin.get("ath")),
-        "all_time_low": safe_float(coin.get("atl")),
-    }
+        coin = payload[0]
+        return {
+            "symbol": symbol,
+            "asset_class": "crypto",
+            "name": coin.get("name") or symbol,
+            "currency": vs_currency.upper(),
+            "price": safe_float(coin.get("current_price")),
+            "market_cap": coin.get("market_cap"),
+            "volume_24h": coin.get("total_volume"),
+            "change_24h_pct": safe_float(coin.get("price_change_percentage_24h")),
+            "change_7d_pct": safe_float(
+                coin.get("price_change_percentage_7d_in_currency")
+            ),
+            "change_30d_pct": safe_float(
+                coin.get("price_change_percentage_30d_in_currency")
+            ),
+            "all_time_high": safe_float(coin.get("ath")),
+            "all_time_low": safe_float(coin.get("atl")),
+        }
+    except Exception as exc:
+        if not should_fallback_from_coingecko(exc):
+            raise
+        return get_crypto_snapshot_from_yahoo(symbol)
 
 
 def compute_quant_signal(
