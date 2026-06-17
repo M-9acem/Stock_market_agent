@@ -1,0 +1,15 @@
+fastapi
+uvicorn
+langgraph
+langchain
+langchain-openai
+langchain-community
+langchain-text-splitters
+yfinance
+pandas
+numpy
+requests
+duckduckgo-search
+finnhub-python
+faiss-cpu
+beautifulsoup4
