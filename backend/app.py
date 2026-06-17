@@ -8,12 +8,15 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 
+from backend.env import load_app_env
 from backend.finance_agent.engine import (
     build_llm,
     get_runtime_status,
     run_finance_agent,
     to_python,
 )
+
+load_app_env()
 
 DEFAULT_USER_REQUEST = (
     "Act as a quantitative strategist and portfolio manager. Analyze the current "

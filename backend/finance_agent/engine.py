@@ -25,6 +25,10 @@ from langchain_openai import ChatOpenAI
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langgraph.graph import END, START, StateGraph
 
+from backend.env import load_app_env
+
+load_app_env()
+
 warnings.filterwarnings(
     "ignore",
     message=r".*renamed to `ddgs`.*",
