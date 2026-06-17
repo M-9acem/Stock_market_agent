@@ -1,4 +1,9 @@
-import { startTransition, useDeferredValue, useEffect, useState } from "react";
+import React, {
+  startTransition,
+  useDeferredValue,
+  useEffect,
+  useState
+} from "react";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
 const BOOTSTRAP_TIMEOUT_MS = 6000;
