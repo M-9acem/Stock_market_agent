@@ -8,9 +8,66 @@
       name="description"
       content="Quant-style market analysis and portfolio recommendations powered by FastAPI and React."
     />
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: linear-gradient(180deg, #fbf7f2 0%, #f3ede4 100%);
+        color: #14213d;
+        font-family: "Segoe UI", sans-serif;
+      }
+
+      .boot-screen {
+        display: grid;
+        place-items: center;
+        min-height: 100vh;
+        padding: 24px;
+      }
+
+      .boot-card {
+        max-width: 640px;
+        padding: 24px;
+        border: 1px solid rgba(20, 33, 61, 0.12);
+        border-radius: 24px;
+        background: rgba(255, 252, 247, 0.88);
+        box-shadow: 0 18px 40px rgba(20, 33, 61, 0.08);
+      }
+
+      .boot-card h1 {
+        margin: 0 0 12px;
+        font-size: 2rem;
+      }
+
+      .boot-card p {
+        margin: 0 0 10px;
+        line-height: 1.6;
+      }
+
+      .boot-card code {
+        padding: 2px 6px;
+        border-radius: 999px;
+        background: rgba(20, 33, 61, 0.08);
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot-screen">
+        <div class="boot-card">
+          <h1>Launching Agentic Finance Desk</h1>
+          <p>The React app should replace this screen in a moment.</p>
+          <p>
+            If this stays visible, make sure you started the frontend with
+            <code>npm run dev</code> instead of opening
+            <code>index.html</code> directly.
+          </p>
+          <p>
+            If the UI loads but market data never appears, start the backend with
+            <code>./venv/bin/uvicorn backend.app:app --reload</code>.
+          </p>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
   </html>

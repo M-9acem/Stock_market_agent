@@ -1,6 +1,7 @@
 import { startTransition, useDeferredValue, useEffect, useState } from "react";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "";
+const BOOTSTRAP_TIMEOUT_MS = 6000;
 
 const EMPTY_FORM = {
   userRequest:
@@ -62,6 +63,32 @@ function signalTone(signal) {
   return "neutral";
 }
 
+async function fetchJson(path, timeoutMs = BOOTSTRAP_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      throw new Error(`Request failed for ${path}.`);
+    }
+
+    return await response.json();
+  } catch (error) {
+    if (error.name === "AbortError") {
+      throw new Error(
+        "The backend is taking too long to respond. Start the FastAPI server and try again."
+      );
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
 function App() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [runtime, setRuntime] = useState(null);
@@ -76,20 +103,10 @@ function App() {
 
     async function bootstrap() {
       try {
-        const [runtimeResponse, demoResponse] = await Promise.all([
-          fetch(`${API_BASE_URL}/api/runtime`),
-          fetch(`${API_BASE_URL}/api/demo`)
+        const [runtimePayload, demoPayload] = await Promise.all([
+          fetchJson("/api/runtime"),
+          fetchJson("/api/demo")
         ]);
-
-        if (!runtimeResponse.ok) {
-          throw new Error("Failed to load backend runtime status.");
-        }
-        if (!demoResponse.ok) {
-          throw new Error("Failed to load demo payload.");
-        }
-
-        const runtimePayload = await runtimeResponse.json();
-        const demoPayload = await demoResponse.json();
 
         if (ignore) {
           return;
@@ -110,7 +127,10 @@ function App() {
         });
       } catch (loadError) {
         if (!ignore) {
-          setError(loadError.message);
+          setError(
+            loadError?.message ||
+              "The frontend could not reach the backend bootstrap endpoints."
+          );
         }
       }
     }

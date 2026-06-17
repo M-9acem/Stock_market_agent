@@ -51,6 +51,34 @@ select {
   padding: 40px 28px 56px;
 }
 
+.app-crash {
+  min-height: 100vh;
+  padding: 24px;
+}
+
+.app-crash .boot-card {
+  max-width: 720px;
+}
+
+.app-crash h1 {
+  margin: 0 0 12px;
+}
+
+.app-crash p {
+  line-height: 1.6;
+}
+
+.app-crash pre {
+  overflow: auto;
+  padding: 16px;
+  border-radius: 18px;
+  background: #111827;
+  color: #f3f7ff;
+  font-family: "IBM Plex Mono", monospace;
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+
 .bg-orb {
   position: absolute;
   z-index: 0;
